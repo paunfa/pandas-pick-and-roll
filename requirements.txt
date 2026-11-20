@@ -1,14 +1,47 @@
-certifi==2026.6.17
-charset-normalizer==3.4.9
-et_xmlfile==2.0.0
-idna==3.18
-nba_api==1.11.4
-numpy==2.5.1
-openpyxl==3.1.5
+# Runtime dependencies for Pandas Pick & Roll.
+# Every package (including indirect dependencies) is pinned so that a fresh
+# environment matches the tested one. Development tools live in
+# requirements-dev.txt.
+
+# --- Core data stack ---
+# pandas must stay below 3.0: nbainjuries 1.1.1 requires pandas<3.0.
 pandas==2.3.3
+numpy==2.5.1
 python-dateutil==2.9.0.post0
-requests==2.34.2
+pytz==2026.5
 six==1.17.0
 tzdata==2026.3
+
+# --- Excel support ---
+openpyxl==3.1.5
+et_xmlfile==2.0.0
+
+# --- HTTP ---
+requests==2.34.2
+certifi==2026.6.17
+charset-normalizer==3.4.9
+idna==3.18
 urllib3==2.7.0
+
+# --- NBA data sources ---
+nba_api==1.11.4
 nbainjuries==1.1.1
+
+# --- nbainjuries dependencies (PDF parsing; requires a Java runtime) ---
+# jpype1 must stay on 1.5.x: nbainjuries requires jpype1>=1.5.2,<1.6.0.
+jpype1==1.5.2
+tabula-py==2.10.0
+PyPDF2==3.0.1
+distro==1.9.0
+packaging==26.3
+
+# --- aiohttp (async client used by nbainjuries) and its dependencies ---
+aiohttp==3.14.5
+aiohappyeyeballs==2.7.1
+aiosignal==1.4.0
+attrs==26.1.0
+frozenlist==1.8.0
+multidict==7.2.1
+propcache==0.5.4
+yarl==1.25.1
+typing_extensions==4.16.0

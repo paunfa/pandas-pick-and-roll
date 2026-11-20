@@ -143,6 +143,25 @@ For each new feature:
 
 Intermediate calculations should be preserved when they provide useful transparency or may be required by future features.
 
+### Running tests
+
+Install runtime and development dependencies, then run pytest from the project root:
+
+```text
+pip install -r requirements-dev.txt
+pytest
+```
+
+Test configuration lives in `pytest.ini`. Tests are stored in `tests/` and can import `utils` and `config` directly.
+
+Tests must run offline:
+
+- No network access (NBA Stats API, injury report downloads).
+- No Java runtime (`nbainjuries` starts a JVM when imported).
+- No reads or writes to the real `data/` folder; use in-code fixtures or pytest's `tmp_path`.
+
+Any future test that requires internet access must be marked with `@pytest.mark.network`.
+
 ---
 
 ## 7. Git Workflow
@@ -354,7 +373,7 @@ Current/future feature priorities include:
 
 ### Testing
 
-- Add automated tests for fantasy scoring calculations.
+- ~~Add automated tests for fantasy scoring calculations.~~ Done: `tests/test_fantasy_scoring.py`.
 - Add validation for scoring configurations.
 - Expand test coverage for player production calculations.
 
