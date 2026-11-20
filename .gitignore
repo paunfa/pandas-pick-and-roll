@@ -10,3 +10,6 @@ __pycache__/
 
 # Temporary files
 *.log
+
+# Personal learning notes (kept locally, not tracked)
+docs/learning/
