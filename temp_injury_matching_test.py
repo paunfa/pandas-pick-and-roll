@@ -1,11 +1,11 @@
 
 from datetime import datetime
 from pathlib import Path
-import unicodedata
 
 import pandas as pd
 from nba_api.stats.endpoints import commonallplayers
 
+from utils.name_matching import normalize_injury_name, normalize_name
 from utils.nba_injuries import load_injury_report
 
 
@@ -25,54 +25,6 @@ ALL_PLAYERS_PATH = (
 
 REPORT_TIME = datetime(2026, 10, 27, 19, 45)
 NBA_SEASON = "2026-27"
-
-
-# --------------------------------------------------
-# NAME NORMALIZATION
-# --------------------------------------------------
-
-def normalize_name(name):
-    """Standardize player names for reliable matching."""
-
-    if pd.isna(name):
-        return ""
-
-    name = str(name).strip().casefold()
-    name = name.replace(",", "")
-
-    # Normalize accented and special characters.
-    name = unicodedata.normalize("NFKD", name)
-    name = "".join(
-        char
-        for char in name
-        if not unicodedata.combining(char)
-    )
-
-    # Remove extra whitespace.
-    return " ".join(name.split())
-
-
-def normalize_injury_name(name):
-    """
-    Convert injury report names from Last, First format
-    into First Last format before normalizing.
-    """
-
-    if pd.isna(name):
-        return ""
-
-    name = str(name).strip()
-    parts = [part.strip() for part in name.split(",")]
-
-    if len(parts) == 2:
-        last_name, first_name = parts
-        name = f"{first_name} {last_name}"
-
-    elif len(parts) == 3:
-        last_name, suffix, first_name = parts
-        name = f"{first_name} {last_name} {suffix}"
-
-    return normalize_name(name)
 
 
 # --------------------------------------------------
