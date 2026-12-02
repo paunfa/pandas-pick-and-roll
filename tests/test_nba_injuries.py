@@ -1,0 +1,291 @@
+"""
+Tests for utils.nba_injuries.
+
+All tests run offline and without Java:
+    - Time handling and cleaning are pure functions tested with fixed inputs.
+    - load_injury_report() is tested with a fake injury module swapped in
+      through the _import_injury_module() seam.
+    - A separate-process test guards the lazy import.
+"""
+
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+import pandas as pd
+import pytest
+
+from utils import nba_injuries
+from utils.nba_injuries import (
+    EXPECTED_COLUMNS,
+    clean_injury_report,
+    current_report_time,
+    load_injury_report,
+    to_report_time,
+)
+
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+
+def make_report(rows: list[dict]) -> pd.DataFrame:
+    """Build a small injury report with every expected column."""
+    return pd.DataFrame(rows, columns=EXPECTED_COLUMNS)
+
+
+def report_row(player_name, status="Out", reason="Injury/Illness - Ankle"):
+    return {
+        "Game Date": "11/26/2026",
+        "Game Time": "07:30 (ET)",
+        "Matchup": "BOS@NYK",
+        "Team": "Boston Celtics",
+        "Player Name": player_name,
+        "Current Status": status,
+        "Reason": reason,
+    }
+
+
+# --------------------------------------------------
+# to_report_time
+# --------------------------------------------------
+
+@pytest.mark.parametrize(
+    "timestamp, expected",
+    [
+        # Naive input: assumed Eastern, rounded down to the 15-minute slot.
+        (datetime(2026, 11, 26, 17, 40), datetime(2026, 11, 26, 17, 30)),
+        (datetime(2026, 11, 26, 17, 45), datetime(2026, 11, 26, 17, 45)),
+        (datetime(2026, 11, 26, 17, 59, 59, 999), datetime(2026, 11, 26, 17, 45)),
+        (datetime(2026, 11, 26, 0, 5), datetime(2026, 11, 26, 0, 0)),
+        # Aware UTC input in winter: EST is UTC-5.
+        (
+            datetime(2026, 11, 26, 22, 40, tzinfo=timezone.utc),
+            datetime(2026, 11, 26, 17, 30),
+        ),
+        # Aware UTC input in summer: EDT is UTC-4 (daylight saving time).
+        (
+            datetime(2026, 7, 15, 22, 40, tzinfo=timezone.utc),
+            datetime(2026, 7, 15, 18, 30),
+        ),
+    ],
+)
+def test_to_report_time(timestamp, expected):
+    assert to_report_time(timestamp) == expected
+
+
+@pytest.mark.parametrize(
+    "timestamp",
+    [
+        datetime(2026, 11, 26, 17, 40),
+        datetime(2026, 11, 26, 22, 40, tzinfo=timezone.utc),
+    ],
+)
+def test_to_report_time_returns_naive_slot(timestamp):
+    result = to_report_time(timestamp)
+
+    assert result.tzinfo is None
+    assert result.minute % 15 == 0
+    assert result.second == 0
+    assert result.microsecond == 0
+
+
+# --------------------------------------------------
+# current_report_time
+# --------------------------------------------------
+
+def test_current_report_time_with_fixed_now():
+    fixed_now = datetime(2026, 11, 26, 22, 40, tzinfo=timezone.utc)
+
+    assert current_report_time(now=fixed_now) == datetime(2026, 11, 26, 17, 30)
+
+
+def test_current_report_time_default_returns_naive_slot():
+    result = current_report_time()
+
+    assert result.tzinfo is None
+    assert result.minute % 15 == 0
+    assert result.second == 0
+
+
+# --------------------------------------------------
+# clean_injury_report
+# --------------------------------------------------
+
+def test_clean_keeps_valid_rows():
+    report = make_report([report_row("Tatum, Jayson"), report_row("Brown, Jaylen")])
+
+    cleaned = clean_injury_report(report)
+
+    assert cleaned["Player Name"].tolist() == ["Tatum, Jayson", "Brown, Jaylen"]
+
+
+def test_clean_drops_rows_missing_name_or_status():
+    report = make_report(
+        [
+            report_row("Tatum, Jayson"),
+            report_row(None),
+            report_row("Brown, Jaylen", status=None),
+        ]
+    )
+
+    cleaned = clean_injury_report(report)
+
+    assert cleaned["Player Name"].tolist() == ["Tatum, Jayson"]
+
+
+@pytest.mark.parametrize(
+    "placeholder_reason",
+    [
+        "NOT YET SUBMITTED",
+        # Behaviour change in Step 3: case-insensitive, ignores spaces.
+        "not yet submitted",
+        "Not Yet Submitted",
+        "  NOT YET SUBMITTED  ",
+    ],
+)
+def test_clean_drops_not_yet_submitted_rows(placeholder_reason):
+    report = make_report(
+        [
+            report_row("Tatum, Jayson"),
+            report_row("Placeholder, Team", reason=placeholder_reason),
+        ]
+    )
+
+    cleaned = clean_injury_report(report)
+
+    assert cleaned["Player Name"].tolist() == ["Tatum, Jayson"]
+
+
+def test_clean_keeps_rows_with_missing_reason():
+    report = make_report([report_row("Tatum, Jayson", reason=None)])
+
+    cleaned = clean_injury_report(report)
+
+    assert len(cleaned) == 1
+
+
+def test_clean_raises_when_column_missing():
+    report = make_report([report_row("Tatum, Jayson")]).drop(columns=["Team"])
+
+    with pytest.raises(ValueError, match="Team"):
+        clean_injury_report(report)
+
+
+def test_clean_resets_index():
+    report = make_report(
+        [report_row(None), report_row("Tatum, Jayson"), report_row("Brown, Jaylen")]
+    )
+
+    cleaned = clean_injury_report(report)
+
+    assert cleaned.index.tolist() == [0, 1]
+
+
+def test_clean_does_not_modify_input():
+    report = make_report([report_row("Tatum, Jayson"), report_row(None)])
+    original = report.copy()
+
+    clean_injury_report(report)
+
+    pd.testing.assert_frame_equal(report, original)
+
+
+# --------------------------------------------------
+# load_injury_report (with a fake injury module)
+# --------------------------------------------------
+
+def make_fake_injury_module(is_valid=True, report_data=None):
+    """
+    Build a stand-in for nbainjuries' injury module that records the
+    timestamps it receives.
+    """
+    received = []
+
+    def check_reportvalid(timestamp):
+        received.append(timestamp)
+        return is_valid
+
+    def get_reportdata(timestamp, return_df):
+        received.append(timestamp)
+        return report_data
+
+    fake = SimpleNamespace(
+        check_reportvalid=check_reportvalid,
+        get_reportdata=get_reportdata,
+        received=received,
+    )
+    return fake
+
+
+@pytest.fixture
+def use_fake_injury_module(monkeypatch):
+    """Swap the lazy-import seam for a fake module built by the test."""
+
+    def install(fake):
+        monkeypatch.setattr(nba_injuries, "_import_injury_module", lambda: fake)
+        return fake
+
+    return install
+
+
+def test_load_raises_when_report_invalid(use_fake_injury_module):
+    use_fake_injury_module(make_fake_injury_module(is_valid=False))
+
+    with pytest.raises(ValueError, match="No valid NBA injury report"):
+        load_injury_report(datetime(2026, 11, 26, 17, 30))
+
+
+def test_load_returns_cleaned_report(use_fake_injury_module):
+    raw_report = make_report([report_row("Tatum, Jayson"), report_row(None)])
+    use_fake_injury_module(make_fake_injury_module(report_data=raw_report))
+
+    result = load_injury_report(datetime(2026, 11, 26, 17, 30))
+
+    assert result["Player Name"].tolist() == ["Tatum, Jayson"]
+
+
+def test_load_sends_rounded_slot_to_package(use_fake_injury_module):
+    raw_report = make_report([report_row("Tatum, Jayson")])
+    fake = use_fake_injury_module(make_fake_injury_module(report_data=raw_report))
+
+    load_injury_report(datetime(2026, 11, 26, 17, 40))
+
+    # Both the validity check and the download received the 17:30 slot.
+    assert fake.received == [datetime(2026, 11, 26, 17, 30)] * 2
+
+
+def test_load_raises_when_package_returns_non_dataframe(use_fake_injury_module):
+    use_fake_injury_module(make_fake_injury_module(report_data='{"json": true}'))
+
+    with pytest.raises(ValueError, match="DataFrame"):
+        load_injury_report(datetime(2026, 11, 26, 17, 30))
+
+
+# --------------------------------------------------
+# Lazy-import guard
+# --------------------------------------------------
+
+def test_importing_module_does_not_load_nbainjuries_or_java():
+    """
+    Guards a design decision: importing utils.nba_injuries must not import
+    nbainjuries (which starts Java). Runs in a fresh Python process so
+    nothing imported by other tests can affect the result.
+    """
+    check = (
+        "import sys; "
+        f"sys.path.insert(0, {str(PROJECT_ROOT)!r}); "
+        "import utils.nba_injuries; "
+        "loaded = [m for m in ('nbainjuries', 'jpype') if m in sys.modules]; "
+        "print(','.join(loaded))"
+    )
+
+    result = subprocess.run(
+        [sys.executable, "-c", check],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    assert result.stdout.strip() == ""

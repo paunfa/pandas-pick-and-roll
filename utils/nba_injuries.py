@@ -1,9 +1,32 @@
+"""
+Load, time-align, and clean official NBA injury reports.
+
+The NBA publishes injury reports as PDFs named by US Eastern time, in
+15-minute slots (for example "Injury-Report_2026-11-26_05_30PM.pdf").
+The nbainjuries package downloads and parses them.
+
+Design notes:
+    - nbainjuries starts a Java virtual machine (JVM) when it is imported,
+      so it is imported lazily inside _import_injury_module(). Importing
+      this module therefore does not require Java; only fetching a report
+      does.
+    - to_report_time() converts any timestamp into the naive US Eastern
+      15-minute slot that nbainjuries expects.
+    - clean_injury_report() is a pure function, so it can be tested
+      without downloading anything.
+"""
 
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import pandas as pd
-from nbainjuries import injury
 
+
+# NBA injury reports are published in US Eastern time.
+REPORT_TIMEZONE = ZoneInfo("America/New_York")
+
+# Reports are published every 15 minutes (on :00, :15, :30, :45).
+REPORT_INTERVAL_MINUTES = 15
 
 EXPECTED_COLUMNS = [
     "Game Date",
@@ -15,33 +38,89 @@ EXPECTED_COLUMNS = [
     "Reason",
 ]
 
+# Placeholder text for teams that have not submitted their report yet.
+NOT_SUBMITTED_REASON = "NOT YET SUBMITTED"
 
-def load_injury_report(report_time: datetime) -> pd.DataFrame:
+
+def to_report_time(timestamp: datetime) -> datetime:
     """
-    Load and validate an official NBA injury report.
+    Convert a timestamp into the injury-report slot nbainjuries expects.
+
+    - Time-zone-aware timestamps are converted to US Eastern time
+      (daylight saving time is handled automatically).
+    - Naive timestamps (no time zone) are assumed to already be in
+      US Eastern time.
+    - The result is rounded DOWN to the most recent 15-minute slot, with
+      seconds and microseconds set to zero. Rounding down never asks for a
+      report from the future.
 
     Args:
-        report_time: Date and time associated with the NBA report.
+        timestamp: Any datetime, naive or time-zone-aware.
 
     Returns:
-        A DataFrame containing actual player records, excluding
-        placeholder rows for teams that have not submitted reports.
+        A naive datetime in US Eastern time on a 15-minute slot. It is
+        naive because nbainjuries compares it with naive datetimes, and
+        Python cannot compare naive and aware datetimes.
 
-    Raises:
-        ValueError: If the report is invalid or has an unexpected structure.
+    Example:
+        2026-11-26 17:40          -> 2026-11-26 17:30
+        2026-11-26 22:40 UTC      -> 2026-11-26 17:30  (EST, UTC-5)
+        2026-07-15 22:40 UTC      -> 2026-07-15 18:30  (EDT, UTC-4)
     """
-    if not injury.check_reportvalid(report_time):
-        raise ValueError(
-            f"No valid NBA injury report found for {report_time}."
-        )
 
-    report = injury.get_reportdata(
-        timestamp=report_time,
-        return_df=True,
+    if timestamp.tzinfo is not None:
+        timestamp = timestamp.astimezone(REPORT_TIMEZONE).replace(tzinfo=None)
+
+    slot_minute = (
+        timestamp.minute // REPORT_INTERVAL_MINUTES * REPORT_INTERVAL_MINUTES
     )
 
-    if not isinstance(report, pd.DataFrame):
-        raise ValueError("The injury report did not return a DataFrame.")
+    return timestamp.replace(minute=slot_minute, second=0, microsecond=0)
+
+
+def current_report_time(now: datetime | None = None) -> datetime:
+    """
+    Return the most recent injury-report slot.
+
+    Args:
+        now: The moment to use as "now". Defaults to the current time in
+            US Eastern time. Pass a fixed value in tests so results are
+            deterministic.
+
+    Returns:
+        A naive US Eastern datetime on a 15-minute slot.
+    """
+
+    if now is None:
+        now = datetime.now(REPORT_TIMEZONE)
+
+    return to_report_time(now)
+
+
+def clean_injury_report(report: pd.DataFrame) -> pd.DataFrame:
+    """
+    Validate and clean a parsed NBA injury report.
+
+    This is a pure function: it does not download anything and does not
+    modify the DataFrame passed in.
+
+    Steps:
+        1. Check that all EXPECTED_COLUMNS are present.
+        2. Remove rows with no player name or status (placeholders for
+           teams that have not submitted reports).
+        3. Remove any remaining "NOT YET SUBMITTED" placeholder rows,
+           ignoring capitalization and surrounding spaces.
+        4. Reset the index.
+
+    Args:
+        report: Injury report as returned by nbainjuries.
+
+    Returns:
+        A new DataFrame containing only actual player records.
+
+    Raises:
+        ValueError: If any expected column is missing.
+    """
 
     missing_columns = [
         column for column in EXPECTED_COLUMNS
@@ -59,8 +138,74 @@ def load_injury_report(report_time: datetime) -> pd.DataFrame:
     ).copy()
 
     # Exclude any remaining unsubmitted-report placeholders.
+    # Behaviour change (Step 3): matching is case-insensitive and ignores
+    # surrounding spaces, consistent with how nbainjuries itself detects
+    # these rows. Previously only the exact text was matched.
+    normalized_reason = (
+        player_report["Reason"]
+        .fillna("")
+        .astype(str)
+        .str.strip()
+        .str.casefold()
+    )
+
     player_report = player_report[
-        player_report["Reason"].ne("NOT YET SUBMITTED")
+        normalized_reason.ne(NOT_SUBMITTED_REASON.casefold())
     ].copy()
 
     return player_report.reset_index(drop=True)
+
+
+def _import_injury_module():
+    """
+    Import nbainjuries' injury module on demand.
+
+    Importing nbainjuries starts a Java virtual machine, so the import lives
+    here instead of at the top of the file. It runs only when a report is
+    actually fetched. Python caches imports, so calling this repeatedly
+    does not start Java again.
+
+    This function is also a "seam": tests replace it with a fake module so
+    load_injury_report() can be tested without Java or network access.
+    """
+
+    from nbainjuries import injury
+
+    return injury
+
+
+def load_injury_report(report_time: datetime) -> pd.DataFrame:
+    """
+    Download, validate, and clean an official NBA injury report.
+
+    Args:
+        report_time: Any datetime (naive US Eastern, or time-zone-aware).
+            It is converted to the matching 15-minute report slot.
+
+    Returns:
+        A DataFrame containing actual player records, excluding
+        placeholder rows for teams that have not submitted reports.
+
+    Raises:
+        ValueError: If no valid report exists for the slot, or if the report
+            has an unexpected structure.
+    """
+
+    report_slot = to_report_time(report_time)
+    injury = _import_injury_module()
+
+    if not injury.check_reportvalid(report_slot):
+        raise ValueError(
+            f"No valid NBA injury report found for {report_slot} "
+            f"(US Eastern)."
+        )
+
+    report = injury.get_reportdata(
+        timestamp=report_slot,
+        return_df=True,
+    )
+
+    if not isinstance(report, pd.DataFrame):
+        raise ValueError("The injury report did not return a DataFrame.")
+
+    return clean_injury_report(report)
