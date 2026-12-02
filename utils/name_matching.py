@@ -39,9 +39,31 @@ REGISTRY_ID_COLUMN = "PERSON_ID"
 REGISTRY_NAME_COLUMN = "DISPLAY_FIRST_LAST"
 
 
-def normalize_name(name: str | None) -> str:
+def _remove_accents(text: str) -> str:
     """
-    Standardize a player name for reliable matching.
+    Remove accents from letters, for example "Jokić" -> "Jokic".
+
+    How it works: Unicode "NFKD" normalization splits each accented letter
+    into its base letter plus a separate accent mark ("ć" -> "c" + "´").
+    The accent marks ("combining" characters) are then dropped.
+    """
+
+    letters_and_accent_marks = unicodedata.normalize("NFKD", text)
+
+    return "".join(
+        character
+        for character in letters_and_accent_marks
+        if not unicodedata.combining(character)
+    )
+
+
+def normalize_player_name(name: str | None) -> str:
+    """
+    Standardize a player name so the same player's name from different
+    sources compares as equal.
+
+    Example:
+        "  Nikola   Jokić " -> "nikola jokic"
 
     Args:
         name: Player name in any format. Missing values (None or NaN)
@@ -56,27 +78,20 @@ def normalize_name(name: str | None) -> str:
 
     name = str(name).strip().casefold()
     name = name.replace(",", "")
+    name = _remove_accents(name)
 
-    # Normalize accented and special characters.
-    name = unicodedata.normalize("NFKD", name)
-    name = "".join(
-        char
-        for char in name
-        if not unicodedata.combining(char)
-    )
-
-    # Remove extra whitespace.
+    # Collapse repeated spaces into one: "Nikola   Jokic" -> "Nikola Jokic".
     return " ".join(name.split())
 
 
-def normalize_injury_name(name: str | None) -> str:
+def normalize_injury_report_name(name: str | None) -> str:
     """
-    Convert an injury report name from "Last, First" format into
-    "First Last" format, then normalize it.
+    Convert a player name as printed in the NBA injury report
+    ("Last, First") into "First Last" order, then normalize it.
 
     Supported formats:
-        "Last, First"         -> "first last"
-        "Last, Suffix, First" -> "first last suffix"
+        "Tatum, Jayson"     -> "jayson tatum"
+        "Udeh, Jr., Ernest" -> "ernest udeh jr."
 
     Names with no comma, or with more than two commas, are normalized
     without reordering.
@@ -93,17 +108,19 @@ def normalize_injury_name(name: str | None) -> str:
         return ""
 
     name = str(name).strip()
-    parts = [part.strip() for part in name.split(",")]
+    name_parts = [part.strip() for part in name.split(",")]
 
-    if len(parts) == 2:
-        last_name, first_name = parts
+    if len(name_parts) == 2:
+        # "Tatum, Jayson" -> "Jayson Tatum"
+        last_name, first_name = name_parts
         name = f"{first_name} {last_name}"
 
-    elif len(parts) == 3:
-        last_name, suffix, first_name = parts
+    elif len(name_parts) == 3:
+        # "Udeh, Jr., Ernest" -> "Ernest Udeh Jr."
+        last_name, suffix, first_name = name_parts
         name = f"{first_name} {last_name} {suffix}"
 
-    return normalize_name(name)
+    return normalize_player_name(name)
 
 
 def _require_columns(frame: pd.DataFrame, required: list[str], label: str) -> None:
@@ -163,7 +180,7 @@ def match_injuries_to_players(
         [REGISTRY_ID_COLUMN, REGISTRY_NAME_COLUMN, TEAM_COLUMN]
     ].copy()
     candidates[REGISTRY_ID_COLUMN] = candidates[REGISTRY_ID_COLUMN].astype("Int64")
-    candidates["_MATCH_NAME"] = candidates[REGISTRY_NAME_COLUMN].map(normalize_name)
+    candidates["_MATCH_NAME"] = candidates[REGISTRY_NAME_COLUMN].map(normalize_player_name)
     candidates = candidates[candidates["_MATCH_NAME"] != ""]
 
     # Treat blank team abbreviations (players without a team) as missing.
@@ -201,7 +218,7 @@ def match_injuries_to_players(
     lookup = pd.DataFrame(
         {
             "_MATCH_NAME": injuries[INJURY_NAME_COLUMN]
-            .map(normalize_injury_name)
+            .map(normalize_injury_report_name)
             .astype(object),
             TEAM_COLUMN: injuries[TEAM_COLUMN].astype(object),
         }

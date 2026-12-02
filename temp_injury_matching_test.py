@@ -5,7 +5,7 @@ from pathlib import Path
 import pandas as pd
 from nba_api.stats.endpoints import commonallplayers
 
-from utils.name_matching import normalize_injury_name, normalize_name
+from utils.name_matching import normalize_injury_report_name, normalize_player_name
 from utils.nba_injuries import load_injury_report
 
 
@@ -59,15 +59,15 @@ print(f"Historical player records: {len(all_players)}")
 # --------------------------------------------------
 
 injuries["MATCH_NAME"] = (
-    injuries["Player Name"].apply(normalize_injury_name)
+    injuries["Player Name"].apply(normalize_injury_report_name)
 )
 
 active_players["MATCH_NAME"] = (
-    active_players["full_name"].apply(normalize_name)
+    active_players["full_name"].apply(normalize_player_name)
 )
 
 all_players["MATCH_NAME"] = (
-    all_players["full_name"].apply(normalize_name)
+    all_players["full_name"].apply(normalize_player_name)
 )
 
 
@@ -192,7 +192,7 @@ dynamic_players = commonallplayers.CommonAllPlayers(
 ).get_data_frames()[0]
 
 dynamic_players["MATCH_NAME"] = (
-    dynamic_players["DISPLAY_FIRST_LAST"].apply(normalize_name)
+    dynamic_players["DISPLAY_FIRST_LAST"].apply(normalize_player_name)
 )
 
 print(f"Dynamic registry records: {len(dynamic_players)}")
@@ -235,11 +235,11 @@ else:
 print("\nErnest Udeh Jr. normalization check:")
 
 print(
-    normalize_injury_name("Udeh, Jr., Ernest")
+    normalize_injury_report_name("Udeh, Jr., Ernest")
 )
 
 print(
-    normalize_name("Ernest Udeh, Jr.")
+    normalize_player_name("Ernest Udeh, Jr.")
 )
 
 print("\nPlayer matching diagnostic complete.")

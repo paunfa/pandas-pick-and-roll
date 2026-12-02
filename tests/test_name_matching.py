@@ -16,13 +16,13 @@ from utils.name_matching import (
     TEAM_MISMATCH,
     UNMATCHED,
     match_injuries_to_players,
-    normalize_injury_name,
-    normalize_name,
+    normalize_injury_report_name,
+    normalize_player_name,
 )
 
 
 # --------------------------------------------------
-# normalize_name
+# normalize_player_name
 # --------------------------------------------------
 
 @pytest.mark.parametrize(
@@ -33,8 +33,8 @@ from utils.name_matching import (
         ("Ernest Udeh, Jr.", "ernest udeh jr."),
     ],
 )
-def test_normalize_name_basics(raw_name, expected):
-    assert normalize_name(raw_name) == expected
+def test_normalize_player_name_basics(raw_name, expected):
+    assert normalize_player_name(raw_name) == expected
 
 
 @pytest.mark.parametrize(
@@ -46,8 +46,8 @@ def test_normalize_name_basics(raw_name, expected):
         ("Kasparas Jakučionis", "kasparas jakucionis"),
     ],
 )
-def test_normalize_name_removes_accents(raw_name, expected):
-    assert normalize_name(raw_name) == expected
+def test_normalize_player_name_removes_accents(raw_name, expected):
+    assert normalize_player_name(raw_name) == expected
 
 
 @pytest.mark.parametrize(
@@ -60,17 +60,17 @@ def test_normalize_name_removes_accents(raw_name, expected):
         ("P.J. Washington", "p.j. washington"),
     ],
 )
-def test_normalize_name_keeps_hyphens_apostrophes_and_periods(raw_name, expected):
-    assert normalize_name(raw_name) == expected
+def test_normalize_player_name_keeps_hyphens_apostrophes_and_periods(raw_name, expected):
+    assert normalize_player_name(raw_name) == expected
 
 
 @pytest.mark.parametrize("missing_value", [None, float("nan"), pd.NA])
-def test_normalize_name_missing_values_return_empty_string(missing_value):
-    assert normalize_name(missing_value) == ""
+def test_normalize_player_name_missing_values_return_empty_string(missing_value):
+    assert normalize_player_name(missing_value) == ""
 
 
 # --------------------------------------------------
-# normalize_injury_name
+# normalize_injury_report_name
 # --------------------------------------------------
 
 @pytest.mark.parametrize(
@@ -90,23 +90,23 @@ def test_normalize_name_missing_values_return_empty_string(missing_value):
         ("Nance, Jr.,Larry", "larry nance jr."),
     ],
 )
-def test_normalize_injury_name_formats(raw_name, expected):
-    assert normalize_injury_name(raw_name) == expected
+def test_normalize_injury_report_name_formats(raw_name, expected):
+    assert normalize_injury_report_name(raw_name) == expected
 
 
-def test_normalize_injury_name_without_comma_is_not_reordered():
-    assert normalize_injury_name("Nikola Jokić") == "nikola jokic"
+def test_normalize_injury_report_name_without_comma_is_not_reordered():
+    assert normalize_injury_report_name("Nikola Jokić") == "nikola jokic"
 
 
-def test_normalize_injury_name_with_too_many_parts_is_not_reordered():
+def test_normalize_injury_report_name_with_too_many_parts_is_not_reordered():
     # Documents current behaviour: names with more than two commas are
     # normalized as-is (commas removed) without reordering.
-    assert normalize_injury_name("A, B, C, D") == "a b c d"
+    assert normalize_injury_report_name("A, B, C, D") == "a b c d"
 
 
 @pytest.mark.parametrize("missing_value", [None, float("nan"), pd.NA])
-def test_normalize_injury_name_missing_values_return_empty_string(missing_value):
-    assert normalize_injury_name(missing_value) == ""
+def test_normalize_injury_report_name_missing_values_return_empty_string(missing_value):
+    assert normalize_injury_report_name(missing_value) == ""
 
 
 # --------------------------------------------------
@@ -131,8 +131,8 @@ def test_injury_report_and_registry_names_normalize_identically(
     normalized value, so the two sources can be matched.
     """
     assert (
-        normalize_injury_name(injury_report_name)
-        == normalize_name(registry_name)
+        normalize_injury_report_name(injury_report_name)
+        == normalize_player_name(registry_name)
     )
 
 
