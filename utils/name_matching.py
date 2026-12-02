@@ -123,13 +123,211 @@ def normalize_injury_report_name(name: str | None) -> str:
     return normalize_player_name(name)
 
 
-def _require_columns(frame: pd.DataFrame, required: list[str], label: str) -> None:
-    """Raise a ValueError naming any required columns missing from a frame."""
+# Helper column holding the normalized name used for matching. The leading
+# underscore marks it as temporary: it never appears in the output.
+MATCH_NAME_COLUMN = "_MATCH_NAME"
 
-    missing = [column for column in required if column not in frame.columns]
 
-    if missing:
-        raise ValueError(f"{label} is missing required columns: {missing}")
+def _require_columns(
+    table: pd.DataFrame,
+    required_columns: list[str],
+    table_label: str,
+) -> None:
+    """Raise a ValueError naming any required columns missing from a table."""
+
+    missing_columns = [
+        column for column in required_columns if column not in table.columns
+    ]
+
+    if missing_columns:
+        raise ValueError(
+            f"{table_label} is missing required columns: {missing_columns}"
+        )
+
+
+def _prepare_registry_players(registry: pd.DataFrame) -> pd.DataFrame:
+    """
+    Return a copy of the registry ready for matching.
+
+    - Keeps only the ID, name, and team columns.
+    - Stores PERSON_ID as a nullable integer (Int64), so IDs never turn
+      into decimals such as 1630173.0.
+    - Adds the normalized name used for matching, and drops players whose
+      name is empty.
+    - Treats a blank team as missing (players without a team), so those
+      players can only be found by the league-wide search.
+    """
+
+    registry_players = registry[
+        [REGISTRY_ID_COLUMN, REGISTRY_NAME_COLUMN, TEAM_COLUMN]
+    ].copy()
+
+    registry_players[REGISTRY_ID_COLUMN] = (
+        registry_players[REGISTRY_ID_COLUMN].astype("Int64")
+    )
+    registry_players[MATCH_NAME_COLUMN] = (
+        registry_players[REGISTRY_NAME_COLUMN].map(normalize_player_name)
+    )
+    registry_players = registry_players[
+        registry_players[MATCH_NAME_COLUMN] != ""
+    ]
+
+    team = registry_players[TEAM_COLUMN]
+    has_team = team.notna() & team.astype(str).str.strip().ne("")
+    registry_players[TEAM_COLUMN] = team.where(has_team).astype(object)
+
+    return registry_players
+
+
+def _count_matches(
+    registry_players: pd.DataFrame,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """
+    Count how many registry players share each name, two ways.
+
+    Why count first ("aggregate before merging"): merging injuries straight
+    onto a registry with duplicate names would duplicate injury rows, one
+    per same-name player. Counting first gives exactly one row per name,
+    so the merge can never add rows.
+
+    Returns:
+        same_team_matches: one row per (name, team), with
+            _SAME_TEAM_MATCH_COUNT and, for use when the count is 1,
+            _SAME_TEAM_MATCH_ID and _SAME_TEAM_MATCH_NAME.
+        league_wide_matches: one row per name (any team), with
+            _LEAGUE_MATCH_COUNT, _LEAGUE_MATCH_ID and _LEAGUE_MATCH_NAME.
+    """
+
+    same_team_matches = (
+        registry_players
+        .dropna(subset=[TEAM_COLUMN])
+        .groupby([MATCH_NAME_COLUMN, TEAM_COLUMN])
+        .agg(
+            _SAME_TEAM_MATCH_COUNT=(REGISTRY_ID_COLUMN, "size"),
+            _SAME_TEAM_MATCH_ID=(REGISTRY_ID_COLUMN, "first"),
+            _SAME_TEAM_MATCH_NAME=(REGISTRY_NAME_COLUMN, "first"),
+        )
+        .reset_index()
+    )
+
+    league_wide_matches = (
+        registry_players
+        .groupby(MATCH_NAME_COLUMN)
+        .agg(
+            _LEAGUE_MATCH_COUNT=(REGISTRY_ID_COLUMN, "size"),
+            _LEAGUE_MATCH_ID=(REGISTRY_ID_COLUMN, "first"),
+            _LEAGUE_MATCH_NAME=(REGISTRY_NAME_COLUMN, "first"),
+        )
+        .reset_index()
+    )
+
+    return same_team_matches, league_wide_matches
+
+
+def _look_up_injuries(
+    injuries: pd.DataFrame,
+    same_team_matches: pd.DataFrame,
+    league_wide_matches: pd.DataFrame,
+) -> pd.DataFrame:
+    """
+    Attach the match counts to every injury row.
+
+    Uses left merges, which keep every injury row in its original order.
+    validate="many_to_one" makes pandas raise an error if a lookup key is
+    ever duplicated, as a guard against accidentally adding rows.
+
+    Returns:
+        One row per injury row, with the same index as injuries.
+    """
+
+    injury_lookup = pd.DataFrame(
+        {
+            MATCH_NAME_COLUMN: injuries[INJURY_NAME_COLUMN]
+            .map(normalize_injury_report_name)
+            .astype(object),
+            TEAM_COLUMN: injuries[TEAM_COLUMN].astype(object),
+        }
+    ).reset_index(drop=True)
+
+    lookup_results = (
+        injury_lookup
+        .merge(
+            same_team_matches,
+            on=[MATCH_NAME_COLUMN, TEAM_COLUMN],
+            how="left",
+            validate="many_to_one",
+        )
+        .merge(
+            league_wide_matches,
+            on=MATCH_NAME_COLUMN,
+            how="left",
+            validate="many_to_one",
+        )
+    )
+
+    # Merging creates a fresh 0, 1, 2... index; restore the original one.
+    lookup_results.index = injuries.index
+
+    return lookup_results
+
+
+def _decide_match_status(lookup_results: pd.DataFrame) -> pd.Series:
+    """
+    Apply the matching rules in order; the first rule that is true wins.
+    Rows where no rule is true are "unmatched" (rule 5).
+    """
+
+    # Names with no match have no count (NaN); treat that as 0.
+    same_team_count = lookup_results["_SAME_TEAM_MATCH_COUNT"].fillna(0)
+    league_count = lookup_results["_LEAGUE_MATCH_COUNT"].fillna(0)
+
+    rules = [
+        (same_team_count == 1, MATCHED),      # Rule 1: one player, this team
+        (same_team_count > 1, AMBIGUOUS),     # Rule 2: several, this team
+        (league_count == 1, TEAM_MISMATCH),   # Rule 3: one player, other team
+        (league_count > 1, AMBIGUOUS),        # Rule 4: several, other teams
+    ]
+    conditions = [condition for condition, _status in rules]
+    statuses = [status for _condition, status in rules]
+
+    return pd.Series(
+        np.select(conditions, statuses, default=UNMATCHED),
+        index=lookup_results.index,
+        dtype=object,
+    )
+
+
+def _fill_player_details(
+    lookup_results: pd.DataFrame,
+    match_status: pd.Series,
+) -> tuple[pd.Series, pd.Series]:
+    """
+    Fill in PLAYER_ID and PLAYER_NAME for rows with a single clear player.
+
+    Every row starts blank. Then:
+        - "matched" rows get the player found on the same team.
+        - "team_mismatch" rows get the player found league-wide.
+    "ambiguous" and "unmatched" rows stay blank, so no ID is ever guessed.
+    """
+
+    is_matched = match_status == MATCHED
+    is_team_mismatch = match_status == TEAM_MISMATCH
+
+    player_id = pd.Series(pd.NA, index=lookup_results.index, dtype="Int64")
+    player_id[is_matched] = lookup_results.loc[is_matched, "_SAME_TEAM_MATCH_ID"]
+    player_id[is_team_mismatch] = lookup_results.loc[
+        is_team_mismatch, "_LEAGUE_MATCH_ID"
+    ]
+
+    player_name = pd.Series(np.nan, index=lookup_results.index, dtype=object)
+    player_name[is_matched] = lookup_results.loc[
+        is_matched, "_SAME_TEAM_MATCH_NAME"
+    ]
+    player_name[is_team_mismatch] = lookup_results.loc[
+        is_team_mismatch, "_LEAGUE_MATCH_NAME"
+    ]
+
+    return player_id, player_name
 
 
 def match_injuries_to_players(
@@ -175,101 +373,17 @@ def match_injuries_to_players(
         "Registry",
     )
 
-    # --- Prepare registry candidates (on a copy) ---
-    candidates = registry[
-        [REGISTRY_ID_COLUMN, REGISTRY_NAME_COLUMN, TEAM_COLUMN]
-    ].copy()
-    candidates[REGISTRY_ID_COLUMN] = candidates[REGISTRY_ID_COLUMN].astype("Int64")
-    candidates["_MATCH_NAME"] = candidates[REGISTRY_NAME_COLUMN].map(normalize_player_name)
-    candidates = candidates[candidates["_MATCH_NAME"] != ""]
-
-    # Treat blank team abbreviations (players without a team) as missing.
-    team = candidates[TEAM_COLUMN]
-    has_team = team.notna() & team.astype(str).str.strip().ne("")
-    candidates[TEAM_COLUMN] = team.where(has_team).astype(object)
-
-    # --- Aggregate BEFORE merging, so every lookup key is unique ---
-    # Merging straight onto a registry with duplicate names would duplicate
-    # injury rows (one per candidate). Counting candidates per key instead
-    # keeps exactly one lookup row per key.
-    by_name_and_team = (
-        candidates.dropna(subset=[TEAM_COLUMN])
-        .groupby(["_MATCH_NAME", TEAM_COLUMN])
-        .agg(
-            _TEAM_COUNT=(REGISTRY_ID_COLUMN, "size"),
-            _TEAM_ID=(REGISTRY_ID_COLUMN, "first"),
-            _TEAM_PLAYER=(REGISTRY_NAME_COLUMN, "first"),
-        )
-        .reset_index()
+    registry_players = _prepare_registry_players(registry)
+    same_team_matches, league_wide_matches = _count_matches(registry_players)
+    lookup_results = _look_up_injuries(
+        injuries, same_team_matches, league_wide_matches
     )
+    match_status = _decide_match_status(lookup_results)
+    player_id, player_name = _fill_player_details(lookup_results, match_status)
 
-    by_name = (
-        candidates
-        .groupby("_MATCH_NAME")
-        .agg(
-            _NAME_COUNT=(REGISTRY_ID_COLUMN, "size"),
-            _NAME_ID=(REGISTRY_ID_COLUMN, "first"),
-            _NAME_PLAYER=(REGISTRY_NAME_COLUMN, "first"),
-        )
-        .reset_index()
-    )
+    matched_injuries = injuries.copy()
+    matched_injuries["PLAYER_ID"] = player_id
+    matched_injuries["PLAYER_NAME"] = player_name
+    matched_injuries["MATCH_STATUS"] = match_status
 
-    # --- Look up every injury row (left merges keep every row, in order) ---
-    lookup = pd.DataFrame(
-        {
-            "_MATCH_NAME": injuries[INJURY_NAME_COLUMN]
-            .map(normalize_injury_report_name)
-            .astype(object),
-            TEAM_COLUMN: injuries[TEAM_COLUMN].astype(object),
-        }
-    ).reset_index(drop=True)
-
-    merged = (
-        lookup
-        .merge(
-            by_name_and_team,
-            on=["_MATCH_NAME", TEAM_COLUMN],
-            how="left",
-            validate="many_to_one",
-        )
-        .merge(
-            by_name,
-            on="_MATCH_NAME",
-            how="left",
-            validate="many_to_one",
-        )
-    )
-    merged.index = injuries.index
-
-    # --- Apply the rules in order: the first condition that is true wins ---
-    team_count = merged["_TEAM_COUNT"].fillna(0)
-    name_count = merged["_NAME_COUNT"].fillna(0)
-
-    status = pd.Series(
-        np.select(
-            [team_count == 1, team_count > 1, name_count == 1, name_count > 1],
-            [MATCHED, AMBIGUOUS, TEAM_MISMATCH, AMBIGUOUS],
-            default=UNMATCHED,
-        ),
-        index=injuries.index,
-        dtype=object,
-    )
-
-    is_matched = status == MATCHED
-    is_team_mismatch = status == TEAM_MISMATCH
-
-    player_id = (
-        merged["_TEAM_ID"]
-        .where(is_matched, merged["_NAME_ID"].where(is_team_mismatch))
-        .astype("Int64")
-    )
-    player_name = merged["_TEAM_PLAYER"].where(
-        is_matched, merged["_NAME_PLAYER"].where(is_team_mismatch)
-    )
-
-    result = injuries.copy()
-    result["PLAYER_ID"] = player_id
-    result["PLAYER_NAME"] = player_name
-    result["MATCH_STATUS"] = status
-
-    return result
+    return matched_injuries
