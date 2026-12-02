@@ -5,13 +5,17 @@ The NBA publishes injury reports as PDFs named by US Eastern time, in
 15-minute slots (for example "Injury-Report_2026-11-26_05_30PM.pdf").
 The nbainjuries package downloads and parses them.
 
+Key term, "report slot": one of those publication times (:00, :15, :30,
+:45), written as a naive datetime in US Eastern time, for example
+2026-11-26 17:30. Every report is identified by its slot.
+
 Design notes:
     - nbainjuries starts a Java virtual machine (JVM) when it is imported,
       so it is imported lazily inside _import_injury_module(). Importing
       this module therefore does not require Java; only fetching a report
       does.
-    - to_report_time() converts any timestamp into the naive US Eastern
-      15-minute slot that nbainjuries expects.
+    - round_to_report_slot() converts any timestamp into the report slot
+      that nbainjuries expects.
     - clean_injury_report() is a pure function, so it can be tested
       without downloading anything.
 """
@@ -42,9 +46,9 @@ EXPECTED_COLUMNS = [
 NOT_SUBMITTED_REASON = "NOT YET SUBMITTED"
 
 
-def to_report_time(timestamp: datetime) -> datetime:
+def round_to_report_slot(timestamp: datetime) -> datetime:
     """
-    Convert a timestamp into the injury-report slot nbainjuries expects.
+    Convert any timestamp into the report slot nbainjuries expects.
 
     - Time-zone-aware timestamps are converted to US Eastern time
       (daylight saving time is handled automatically).
@@ -71,6 +75,8 @@ def to_report_time(timestamp: datetime) -> datetime:
     if timestamp.tzinfo is not None:
         timestamp = timestamp.astimezone(REPORT_TIMEZONE).replace(tzinfo=None)
 
+    # Round the minute down to a multiple of 15. "//" divides and drops the
+    # remainder, for example 40 // 15 = 2, and 2 * 15 = 30, so 5:40 -> 5:30.
     slot_minute = (
         timestamp.minute // REPORT_INTERVAL_MINUTES * REPORT_INTERVAL_MINUTES
     )
@@ -78,9 +84,9 @@ def to_report_time(timestamp: datetime) -> datetime:
     return timestamp.replace(minute=slot_minute, second=0, microsecond=0)
 
 
-def current_report_time(now: datetime | None = None) -> datetime:
+def latest_report_slot(now: datetime | None = None) -> datetime:
     """
-    Return the most recent injury-report slot.
+    Return the most recent report slot (the one at or just before "now").
 
     Args:
         now: The moment to use as "now". Defaults to the current time in
@@ -94,10 +100,10 @@ def current_report_time(now: datetime | None = None) -> datetime:
     if now is None:
         now = datetime.now(REPORT_TIMEZONE)
 
-    return to_report_time(now)
+    return round_to_report_slot(now)
 
 
-def clean_injury_report(report: pd.DataFrame) -> pd.DataFrame:
+def clean_injury_report(parsed_report: pd.DataFrame) -> pd.DataFrame:
     """
     Validate and clean a parsed NBA injury report.
 
@@ -113,7 +119,7 @@ def clean_injury_report(report: pd.DataFrame) -> pd.DataFrame:
         4. Reset the index.
 
     Args:
-        report: Injury report as returned by nbainjuries.
+        parsed_report: Injury report as parsed by nbainjuries.
 
     Returns:
         A new DataFrame containing only actual player records.
@@ -124,7 +130,7 @@ def clean_injury_report(report: pd.DataFrame) -> pd.DataFrame:
 
     missing_columns = [
         column for column in EXPECTED_COLUMNS
-        if column not in report.columns
+        if column not in parsed_report.columns
     ]
 
     if missing_columns:
@@ -133,27 +139,26 @@ def clean_injury_report(report: pd.DataFrame) -> pd.DataFrame:
         )
 
     # Remove placeholders for teams that have not submitted reports.
-    player_report = report.dropna(
+    player_rows = parsed_report.dropna(
         subset=["Player Name", "Current Status"]
     ).copy()
 
-    # Exclude any remaining unsubmitted-report placeholders.
-    # Behaviour change (Step 3): matching is case-insensitive and ignores
-    # surrounding spaces, consistent with how nbainjuries itself detects
-    # these rows. Previously only the exact text was matched.
+    # Exclude any remaining unsubmitted-report placeholders. Matching ignores
+    # capitalization and surrounding spaces, consistent with how nbainjuries
+    # itself detects these rows.
     normalized_reason = (
-        player_report["Reason"]
+        player_rows["Reason"]
         .fillna("")
         .astype(str)
         .str.strip()
         .str.casefold()
     )
 
-    player_report = player_report[
+    player_rows = player_rows[
         normalized_reason.ne(NOT_SUBMITTED_REASON.casefold())
     ].copy()
 
-    return player_report.reset_index(drop=True)
+    return player_rows.reset_index(drop=True)
 
 
 def _import_injury_module():
@@ -174,13 +179,13 @@ def _import_injury_module():
     return injury
 
 
-def load_injury_report(report_time: datetime) -> pd.DataFrame:
+def load_injury_report(requested_time: datetime) -> pd.DataFrame:
     """
     Download, validate, and clean an official NBA injury report.
 
     Args:
-        report_time: Any datetime (naive US Eastern, or time-zone-aware).
-            It is converted to the matching 15-minute report slot.
+        requested_time: Any datetime (naive US Eastern, or time-zone-aware).
+            It is rounded down to its report slot.
 
     Returns:
         A DataFrame containing actual player records, excluding
@@ -191,21 +196,21 @@ def load_injury_report(report_time: datetime) -> pd.DataFrame:
             has an unexpected structure.
     """
 
-    report_slot = to_report_time(report_time)
-    injury = _import_injury_module()
+    report_slot = round_to_report_slot(requested_time)
+    injury_module = _import_injury_module()
 
-    if not injury.check_reportvalid(report_slot):
+    if not injury_module.check_reportvalid(report_slot):
         raise ValueError(
             f"No valid NBA injury report found for {report_slot} "
             f"(US Eastern)."
         )
 
-    report = injury.get_reportdata(
+    downloaded_report = injury_module.get_reportdata(
         timestamp=report_slot,
         return_df=True,
     )
 
-    if not isinstance(report, pd.DataFrame):
+    if not isinstance(downloaded_report, pd.DataFrame):
         raise ValueError("The injury report did not return a DataFrame.")
 
-    return clean_injury_report(report)
+    return clean_injury_report(downloaded_report)

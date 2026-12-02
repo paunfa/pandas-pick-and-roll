@@ -21,9 +21,9 @@ from utils import nba_injuries
 from utils.nba_injuries import (
     EXPECTED_COLUMNS,
     clean_injury_report,
-    current_report_time,
+    latest_report_slot,
     load_injury_report,
-    to_report_time,
+    round_to_report_slot,
 )
 
 
@@ -48,7 +48,7 @@ def report_row(player_name, status="Out", reason="Injury/Illness - Ankle"):
 
 
 # --------------------------------------------------
-# to_report_time
+# round_to_report_slot
 # --------------------------------------------------
 
 @pytest.mark.parametrize(
@@ -71,8 +71,8 @@ def report_row(player_name, status="Out", reason="Injury/Illness - Ankle"):
         ),
     ],
 )
-def test_to_report_time(timestamp, expected):
-    assert to_report_time(timestamp) == expected
+def test_round_to_report_slot(timestamp, expected):
+    assert round_to_report_slot(timestamp) == expected
 
 
 @pytest.mark.parametrize(
@@ -82,8 +82,8 @@ def test_to_report_time(timestamp, expected):
         datetime(2026, 11, 26, 22, 40, tzinfo=timezone.utc),
     ],
 )
-def test_to_report_time_returns_naive_slot(timestamp):
-    result = to_report_time(timestamp)
+def test_round_to_report_slot_returns_naive_slot(timestamp):
+    result = round_to_report_slot(timestamp)
 
     assert result.tzinfo is None
     assert result.minute % 15 == 0
@@ -92,17 +92,17 @@ def test_to_report_time_returns_naive_slot(timestamp):
 
 
 # --------------------------------------------------
-# current_report_time
+# latest_report_slot
 # --------------------------------------------------
 
-def test_current_report_time_with_fixed_now():
+def test_latest_report_slot_with_fixed_now():
     fixed_now = datetime(2026, 11, 26, 22, 40, tzinfo=timezone.utc)
 
-    assert current_report_time(now=fixed_now) == datetime(2026, 11, 26, 17, 30)
+    assert latest_report_slot(now=fixed_now) == datetime(2026, 11, 26, 17, 30)
 
 
-def test_current_report_time_default_returns_naive_slot():
-    result = current_report_time()
+def test_latest_report_slot_default_returns_naive_slot():
+    result = latest_report_slot()
 
     assert result.tzinfo is None
     assert result.minute % 15 == 0
@@ -139,7 +139,7 @@ def test_clean_drops_rows_missing_name_or_status():
     "placeholder_reason",
     [
         "NOT YET SUBMITTED",
-        # Behaviour change in Step 3: case-insensitive, ignores spaces.
+        # Matching ignores capitalization and surrounding spaces.
         "not yet submitted",
         "Not Yet Submitted",
         "  NOT YET SUBMITTED  ",
@@ -223,11 +223,11 @@ def make_fake_injury_module(is_valid=True, report_data=None):
 def use_fake_injury_module(monkeypatch):
     """Swap the lazy-import seam for a fake module built by the test."""
 
-    def install(fake):
+    def install_fake_module(fake):
         monkeypatch.setattr(nba_injuries, "_import_injury_module", lambda: fake)
         return fake
 
-    return install
+    return install_fake_module
 
 
 def test_load_raises_when_report_invalid(use_fake_injury_module):
