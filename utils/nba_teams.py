@@ -52,12 +52,12 @@ def build_team_lookup() -> dict[str, str]:
             official NBA team abbreviation (for example, a typo).
     """
 
-    lookup = {
+    abbreviation_by_team_name = {
         _normalize_team_name(team["full_name"]): team["abbreviation"]
         for team in teams.get_teams()
     }
 
-    official_abbreviations = set(lookup.values())
+    official_abbreviations = set(abbreviation_by_team_name.values())
 
     for alias, abbreviation in TEAM_NAME_ALIASES.items():
         if abbreviation not in official_abbreviations:
@@ -65,9 +65,9 @@ def build_team_lookup() -> dict[str, str]:
                 f"Alias {alias!r} maps to {abbreviation!r}, which is not an "
                 f"official NBA team abbreviation."
             )
-        lookup[_normalize_team_name(alias)] = abbreviation
+        abbreviation_by_team_name[_normalize_team_name(alias)] = abbreviation
 
-    return lookup
+    return abbreviation_by_team_name
 
 
 def map_team_names(team_names: pd.Series) -> pd.Series:
@@ -91,7 +91,7 @@ def map_team_names(team_names: pd.Series) -> pd.Series:
             lists every distinct problem so all of them can be fixed at once.
     """
 
-    lookup = build_team_lookup()
+    abbreviation_by_team_name = build_team_lookup()
     problems = []
 
     missing_count = int(team_names.isna().sum())
@@ -99,8 +99,11 @@ def map_team_names(team_names: pd.Series) -> pd.Series:
         problems.append(f"{missing_count} missing team name(s)")
 
     present_names = team_names.dropna()
+
+    # Look up each name. Unrecognized names become missing (NaN) here,
+    # and are collected into the error message below.
     abbreviations = present_names.map(
-        lambda name: lookup.get(_normalize_team_name(name))
+        lambda name: abbreviation_by_team_name.get(_normalize_team_name(name))
     )
 
     unknown_names = sorted(
