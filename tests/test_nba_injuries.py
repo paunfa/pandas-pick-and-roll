@@ -3,8 +3,9 @@ Tests for utils.nba_injuries.
 
 All tests run offline and without Java:
     - Time handling and cleaning are pure functions tested with fixed inputs.
-    - load_injury_report() is tested with a fake injury module swapped in
-      through the _import_injury_module() seam.
+    - Downloading is tested with a fake injury module swapped in through
+      the _import_injury_module() seam (see tests/injury_report_fakes.py
+      and the use_fake_injury_module fixture in tests/conftest.py).
     - A separate-process test guards the lazy import.
 """
 
@@ -12,15 +13,20 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from types import SimpleNamespace
 
 import pandas as pd
 import pytest
 
-from utils import nba_injuries
+from tests.injury_report_fakes import (
+    make_fake_injury_module,
+    make_report,
+    report_row,
+)
 from utils.nba_injuries import (
-    EXPECTED_COLUMNS,
+    FIFTEEN_MINUTE_REPORTS_START,
     clean_injury_report,
+    download_injury_report,
+    is_report_available,
     latest_report_slot,
     load_injury_report,
     round_to_report_slot,
@@ -28,23 +34,6 @@ from utils.nba_injuries import (
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-
-
-def make_report(rows: list[dict]) -> pd.DataFrame:
-    """Build a small injury report with every expected column."""
-    return pd.DataFrame(rows, columns=EXPECTED_COLUMNS)
-
-
-def report_row(player_name, status="Out", reason="Injury/Illness - Ankle"):
-    return {
-        "Game Date": "11/26/2026",
-        "Game Time": "07:30 (ET)",
-        "Matchup": "BOS@NYK",
-        "Team": "Boston Celtics",
-        "Player Name": player_name,
-        "Current Status": status,
-        "Reason": reason,
-    }
 
 
 # --------------------------------------------------
@@ -89,6 +78,23 @@ def test_round_to_report_slot_returns_naive_slot(timestamp):
     assert result.minute % 15 == 0
     assert result.second == 0
     assert result.microsecond == 0
+
+
+@pytest.mark.parametrize(
+    "timestamp, expected",
+    [
+        # Hourly era (before 2025-12-22 09:00): round down to the hour.
+        (datetime(2025, 1, 15, 17, 40), datetime(2025, 1, 15, 17, 0)),
+        (datetime(2025, 1, 15, 17, 0), datetime(2025, 1, 15, 17, 0)),
+        (datetime(2025, 12, 22, 8, 59), datetime(2025, 12, 22, 8, 0)),
+        # From 2025-12-22 09:00: 15-minute slots.
+        (datetime(2025, 12, 22, 9, 0), datetime(2025, 12, 22, 9, 0)),
+        (datetime(2025, 12, 22, 9, 20), datetime(2025, 12, 22, 9, 15)),
+    ],
+)
+def test_reports_before_the_switch_round_to_the_hour(timestamp, expected):
+    assert FIFTEEN_MINUTE_REPORTS_START == datetime(2025, 12, 22, 9, 0)
+    assert round_to_report_slot(timestamp) == expected
 
 
 # --------------------------------------------------
@@ -193,41 +199,33 @@ def test_clean_does_not_modify_input():
 
 
 # --------------------------------------------------
-# load_injury_report (with a fake injury module)
+# Downloading (with a fake injury module)
 # --------------------------------------------------
 
-def make_fake_injury_module(is_valid=True, report_data=None):
-    """
-    Build a stand-in for nbainjuries' injury module that records the
-    timestamps it receives.
-    """
-    received = []
+def test_download_returns_report_as_received(use_fake_injury_module):
+    # Raw means raw: placeholder rows are kept; cleaning happens later.
+    raw_report = make_report([report_row("Tatum, Jayson"), report_row(None)])
+    use_fake_injury_module(make_fake_injury_module(report_data=raw_report))
 
-    def check_reportvalid(timestamp):
-        received.append(timestamp)
-        return is_valid
+    result = download_injury_report(datetime(2026, 11, 26, 17, 30))
 
-    def get_reportdata(timestamp, return_df):
-        received.append(timestamp)
-        return report_data
-
-    fake = SimpleNamespace(
-        check_reportvalid=check_reportvalid,
-        get_reportdata=get_reportdata,
-        received=received,
-    )
-    return fake
+    pd.testing.assert_frame_equal(result, raw_report)
 
 
-@pytest.fixture
-def use_fake_injury_module(monkeypatch):
-    """Swap the lazy-import seam for a fake module built by the test."""
+def test_download_raises_when_report_invalid(use_fake_injury_module):
+    use_fake_injury_module(make_fake_injury_module(is_valid=False))
 
-    def install_fake_module(fake):
-        monkeypatch.setattr(nba_injuries, "_import_injury_module", lambda: fake)
-        return fake
+    with pytest.raises(ValueError, match="No valid NBA injury report"):
+        download_injury_report(datetime(2026, 11, 26, 17, 30))
 
-    return install_fake_module
+
+@pytest.mark.parametrize("is_valid", [True, False])
+def test_is_report_available_checks_the_rounded_slot(use_fake_injury_module, is_valid):
+    fake = use_fake_injury_module(make_fake_injury_module(is_valid=is_valid))
+
+    assert is_report_available(datetime(2026, 11, 26, 17, 40)) is is_valid
+    assert fake.received == [datetime(2026, 11, 26, 17, 30)]
+    assert fake.downloaded == []
 
 
 def test_load_raises_when_report_invalid(use_fake_injury_module):
