@@ -27,6 +27,9 @@ TEAM_REST_SUMMARY_PATH = PROCESSED_DATA / "team_rest_summary.csv"
 WEEKLY_REST_SUMMARY_PATH = PROCESSED_DATA / "weekly_rest_summary.csv"
 SCHEDULE_ADVANTAGE_PATH = PROCESSED_DATA / "schedule_advantage.csv"
 
+# Player registry: current-season players and their teams (from NBA.com)
+PLAYER_REGISTRY_PATH = RAW_DATA / "player_registry.csv"
+
 # Player game log data files
 RAW_PLAYER_GAME_LOGS_PATH = RAW_DATA / "player_game_logs_raw.csv"
 PROCESSED_PLAYER_GAME_LOGS_PATH = PROCESSED_DATA / "player_game_logs_pro.csv"
