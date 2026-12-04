@@ -30,6 +30,9 @@ SCHEDULE_ADVANTAGE_PATH = PROCESSED_DATA / "schedule_advantage.csv"
 # Player registry: current-season players and their teams (from NBA.com)
 PLAYER_REGISTRY_PATH = RAW_DATA / "player_registry.csv"
 
+# Injury reports: one raw CSV per report slot, saved locally (not in Git)
+INJURY_REPORTS_DIR = RAW_DATA / "injury_reports"
+
 # Player game log data files
 RAW_PLAYER_GAME_LOGS_PATH = RAW_DATA / "player_game_logs_raw.csv"
 PROCESSED_PLAYER_GAME_LOGS_PATH = PROCESSED_DATA / "player_game_logs_pro.csv"

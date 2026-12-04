@@ -13,3 +13,6 @@ __pycache__/
 
 # Personal learning notes (kept locally, not tracked)
 docs/learning/
+
+# Raw injury reports: saved locally, not tracked (one file per 15 minutes adds up)
+data/raw/injury_reports/
