@@ -33,6 +33,13 @@ PLAYER_REGISTRY_PATH = RAW_DATA / "player_registry.csv"
 # Injury reports: one raw CSV per report slot, saved locally (not in Git)
 INJURY_REPORTS_DIR = RAW_DATA / "injury_reports"
 
+# Raw injury report file names: date first, 24-hour clock, so names sort in
+# time order. Example: injury_report_2026-12-04_1730.csv
+INJURY_REPORT_FILE_NAME_FORMAT = "injury_report_%Y-%m-%d_%H%M.csv"
+
+# The latest injury report, cleaned and matched to player IDs (not in Git)
+PROCESSED_INJURY_REPORT_PATH = PROCESSED_DATA / "injury_report_pro.csv"
+
 # Player game log data files
 RAW_PLAYER_GAME_LOGS_PATH = RAW_DATA / "player_game_logs_raw.csv"
 PROCESSED_PLAYER_GAME_LOGS_PATH = PROCESSED_DATA / "player_game_logs_pro.csv"

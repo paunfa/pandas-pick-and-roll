@@ -16,3 +16,6 @@ docs/learning/
 
 # Raw injury reports: saved locally, not tracked (one file per 15 minutes adds up)
 data/raw/injury_reports/
+
+# Processed injury report: rebuilt from the raw reports above, so not tracked either
+data/processed/injury_report_pro.csv

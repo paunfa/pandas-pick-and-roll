@@ -37,15 +37,12 @@ from utils.nba_injuries import (
     latest_report_slot,
     round_to_report_slot,
 )
-from utils.paths import INJURY_REPORTS_DIR
+from utils.paths import INJURY_REPORT_FILE_NAME_FORMAT, INJURY_REPORTS_DIR
 
 
 # How many slots to try, newest first: the latest + 3 earlier = one hour.
 # The newest report can take a few minutes to appear on NBA.com.
 SLOTS_TO_LOOK_BACK = 4
-
-# 24-hour clock with the date first, so file names sort in time order.
-FILE_NAME_FORMAT = "injury_report_%Y-%m-%d_%H%M.csv"
 
 # The format expected by --at.
 REQUESTED_TIME_FORMAT = "%Y-%m-%d %H:%M"
@@ -69,7 +66,7 @@ def injury_report_path(report_slot: datetime, folder: Path) -> Path:
         2026-12-04 17:30 -> folder / "injury_report_2026-12-04_1730.csv"
     """
 
-    return folder / report_slot.strftime(FILE_NAME_FORMAT)
+    return folder / report_slot.strftime(INJURY_REPORT_FILE_NAME_FORMAT)
 
 
 def recent_report_slots(now: datetime, count: int) -> list[datetime]:
