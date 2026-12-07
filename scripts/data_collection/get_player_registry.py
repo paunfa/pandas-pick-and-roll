@@ -11,7 +11,7 @@ package, so it is frozen at the package's release date and has no team
 column.
 
 How to run (from the project root):
-    .venv/Scripts/python.exe -m scripts.data_collection.get_player_registry
+    .venv\\Scripts\\python.exe -m scripts.data_collection.get_player_registry
 
 When to re-run:
     Before processing injury reports, whenever rosters may have changed
@@ -21,14 +21,14 @@ Creates:
     data/raw/player_registry.csv
 """
 
+import sys
 from datetime import datetime
 from pathlib import Path
 
 import pandas as pd
 from nba_api.stats.endpoints import commonallplayers
 
-from utils.nba_injuries import REPORT_TIMEZONE
-from utils.nba_season import determine_target_season
+from utils.nba_season import NBA_TIMEZONE, determine_target_season
 from utils.paths import PLAYER_REGISTRY_PATH
 
 
@@ -179,7 +179,7 @@ def main() -> None:
     registry = clean_player_registry(
         downloaded_registry,
         season=season,
-        downloaded_at=datetime.now(REPORT_TIMEZONE),
+        downloaded_at=datetime.now(NBA_TIMEZONE),
     )
     save_player_registry(registry, PLAYER_REGISTRY_PATH)
 
@@ -197,4 +197,11 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    # Expected problems (an empty or malformed download from NBA.com) raise
+    # ValueError with a message saying what to do. Show just that message
+    # and exit with code 1 (failure). Any other error is a bug, so it still
+    # shows the full traceback needed to fix it.
+    try:
+        main()
+    except ValueError as error:
+        sys.exit(f"Error: {error}")

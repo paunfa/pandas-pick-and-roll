@@ -1,10 +1,21 @@
+"""
+Basic NBA calendar facts shared across the project: the league's time zone
+and which season is current.
+"""
+
 from datetime import date
+from zoneinfo import ZoneInfo
 
 from config.settings import (
     NBA_SEASON_OVERRIDE,
     NBA_REGULAR_SEASON_START_MONTH,
     NBA_REGULAR_SEASON_START_DAY
 )
+
+
+# The NBA schedules games and publishes injury reports in US Eastern time.
+# ZoneInfo handles daylight saving time (EST in winter, EDT in summer).
+NBA_TIMEZONE = ZoneInfo("America/New_York")
 
 
 def determine_target_season(current_date=None):

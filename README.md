@@ -46,6 +46,12 @@ The long-term goal is to combine these factors into a **Streaming Score** that c
    python -m scripts.data_processing.process_injury_report
    ```
 
+   `python` here means the project's virtual environment. PyCharm's Terminal usually activates it automatically. If `python` isn't found, or opens the Microsoft Store, use its full path instead:
+
+   ```text
+   .venv\Scripts\python.exe -m scripts.data_processing.process_injury_report
+   ```
+
 The full list of scripts and the order to run them in is in [`DEVELOPMENT.md`](DEVELOPMENT.md).
 
 ## Project Architecture

@@ -341,6 +341,10 @@ python -m scripts.data_processing.process_injury_report
 
 `get_injury_report` skips reports that are already saved, so it is safe to run repeatedly.
 
+If `python` isn't found, use `.venv\Scripts\python.exe` instead (see the README's Getting Started).
+
+When something expected goes wrong (no report published yet, no saved reports, a badly typed `--at` time), the scripts print a one-line `Error:` message saying what to do and exit with code 1. A full traceback means a bug.
+
 #### Match status
 
 Every row of `injury_report_pro.csv` has a `MATCH_STATUS`:

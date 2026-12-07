@@ -27,13 +27,15 @@ Design notes:
 """
 
 from datetime import datetime
-from zoneinfo import ZoneInfo
+from types import ModuleType
 
 import pandas as pd
 
+from utils.nba_season import NBA_TIMEZONE
+
 
 # NBA injury reports are published in US Eastern time.
-REPORT_TIMEZONE = ZoneInfo("America/New_York")
+REPORT_TIMEZONE = NBA_TIMEZONE
 
 # Reports are published every 15 minutes (on :00, :15, :30, :45)...
 REPORT_INTERVAL_MINUTES = 15
@@ -176,7 +178,7 @@ def clean_injury_report(parsed_report: pd.DataFrame) -> pd.DataFrame:
     return player_rows.reset_index(drop=True)
 
 
-def _import_injury_module():
+def _import_injury_module() -> ModuleType:
     """
     Import nbainjuries' injury module on demand.
 

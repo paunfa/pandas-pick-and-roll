@@ -26,6 +26,7 @@ Creates:
     in Git, because it is rebuilt from the untracked raw reports)
 """
 
+import sys
 from datetime import datetime
 from pathlib import Path
 
@@ -218,4 +219,11 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    # Expected problems (no saved reports, an unknown team name) raise
+    # ValueError with a message saying what to do. Show just that message
+    # and exit with code 1 (failure). Any other error is a bug, so it still
+    # shows the full traceback needed to fix it.
+    try:
+        main()
+    except ValueError as error:
+        sys.exit(f"Error: {error}")

@@ -7,7 +7,10 @@ fixture in tests/conftest.py), and files go to pytest's temporary folder
 (tmp_path), so the real data/ folder is never touched.
 """
 
+import subprocess
+import sys
 from datetime import datetime
+from pathlib import Path
 
 import pandas as pd
 import pytest
@@ -180,3 +183,22 @@ def test_main_with_at_saves_that_exact_slot(
     saved_files = [path.name for path in run_in_temporary_folder.iterdir()]
     assert saved_files == ["injury_report_2025-01-15_1700.csv"]
     assert fake.downloaded == [datetime(2025, 1, 15, 17, 0)]
+
+
+def test_expected_error_shows_a_clean_message_not_a_traceback():
+    # Runs the real command in a fresh Python process, exactly as you would
+    # in the terminal. A bad --at value fails before any download, so this
+    # needs no internet or Java.
+    project_root = Path(__file__).resolve().parent.parent
+
+    result = subprocess.run(
+        [sys.executable, "-m", "scripts.data_collection.get_injury_report",
+         "--at", "yesterday"],
+        cwd=project_root,
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 1  # 1 = failure
+    assert "Error: Could not read the time 'yesterday'" in result.stderr
+    assert "Traceback" not in result.stderr

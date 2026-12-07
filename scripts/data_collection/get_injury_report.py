@@ -24,6 +24,7 @@ Creates:
 """
 
 import argparse
+import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -210,4 +211,11 @@ def main(arguments: list[str] | None = None) -> None:
 
 
 if __name__ == "__main__":
-    main()
+    # Expected problems (no report published yet, a badly typed --at time)
+    # raise ValueError with a message saying what to do. Show just that
+    # message and exit with code 1 (failure). Any other error is a bug, so
+    # it still shows the full traceback needed to fix it.
+    try:
+        main()
+    except ValueError as error:
+        sys.exit(f"Error: {error}")
