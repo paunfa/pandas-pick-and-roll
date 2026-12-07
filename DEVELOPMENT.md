@@ -442,6 +442,7 @@ Priorities, in order:
 - Log failed player IDs.
 - `get_player_game_logs.py` has `TEST_MODE = True`, so game logs cover only 10 players.
 - Retire `active_players.csv` and `analyze_players.py`, then `players.csv` and `get_players.py`, in favour of `player_registry.csv` (one list of current players, with teams). Planned for its own branch.
+- `get_player_registry.py` stores `DOWNLOADED_AT` on every row, so each refresh rewrites the whole file even when no roster changed. Skip saving when rosters are unchanged, or store the download time once, so Git diffs show only real roster changes.
 
 ### Consistency
 
