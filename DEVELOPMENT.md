@@ -49,12 +49,14 @@ The project separates raw data, processed data, feature engineering, and analyti
 fantasy-streaming-assistant/
 ├── data/
 │   ├── raw/
+│   │   └── injury_reports/   (saved locally, not tracked in Git)
 │   └── processed/
 │
 ├── scripts/
 │   ├── data_collection/
 │   └── data_processing/
 │
+├── tests/
 ├── dashboard/
 ├── sql/
 ├── utils/
@@ -62,7 +64,9 @@ fantasy-streaming-assistant/
 │
 ├── README.md
 ├── DEVELOPMENT.md
-└── requirements.txt
+├── pytest.ini
+├── requirements.txt
+└── requirements-dev.txt
 ```
 
 ---
@@ -161,6 +165,8 @@ Tests must run offline:
 - No reads or writes to the real `data/` folder; use in-code fixtures or pytest's `tmp_path`.
 
 Any future test that requires internet access must be marked with `@pytest.mark.network`.
+
+Shared test helpers: a fake version of `nbainjuries` and small hand-made injury reports live in `tests/injury_report_fakes.py`; shared pytest fixtures live in `tests/conftest.py`.
 
 ---
 
@@ -301,6 +307,60 @@ Per-game fantasy points are calculated using vectorized pandas operations rather
 
 The reusable `calculate_fantasy_points()` utility remains available for individual stat-line calculations, testing, and validation.
 
+### Injury Data Layer
+
+The injury data layer turns the NBA's official injury report into a table keyed by `PLAYER_ID` and `TEAM_ABBREVIATION`:
+
+```text
+NBA injury report (PDF)
+       ↓  get_injury_report.py
+data/raw/injury_reports/injury_report_YYYY-MM-DD_HHMM.csv   (as received)
+       ↓  process_injury_report.py
+       ├─ remove placeholder rows        (utils/nba_injuries.py)
+       ├─ team name → abbreviation       (utils/nba_teams.py)
+       └─ player name → PLAYER_ID        (utils/name_matching.py + player_registry.csv)
+       ↓
+data/processed/injury_report_pro.csv
+```
+
+#### How to run
+
+Run from the project root, in this order:
+
+```text
+python -m scripts.data_collection.get_player_registry
+python -m scripts.data_collection.get_injury_report
+python -m scripts.data_processing.process_injury_report
+```
+
+| Script | Needs | When to re-run |
+|---|---|---|
+| `get_player_registry` | Internet | After trades or signings (it refreshes `data/raw/player_registry.csv`) |
+| `get_injury_report` | Internet **and Java** | Whenever you want the current report. Add `--at "YYYY-MM-DD HH:MM"` (US Eastern) to save a specific past report |
+| `process_injury_report` | Nothing (offline) | After saving a new report; it always uses the newest saved one |
+
+`get_injury_report` skips reports that are already saved, so it is safe to run repeatedly.
+
+#### Match status
+
+Every row of `injury_report_pro.csv` has a `MATCH_STATUS`:
+
+| Status | Meaning | `PLAYER_ID` |
+|---|---|---|
+| `matched` | Exactly one player with this name on this team | Filled |
+| `team_mismatch` | Name is unique in the league, but the registry has him on another team (often a recent trade) | Filled |
+| `ambiguous` | Two or more players could be this person | Blank |
+| `unmatched` | No player with this name in the registry | Blank |
+
+`process_injury_report` prints every row that is not `matched`.
+
+#### Design rules
+
+- **Raw = as received.** Raw reports keep everything, including `NOT YET SUBMITTED` placeholder rows for teams that haven't reported yet. Cleaning happens during processing, so it can be fixed and re-run.
+- **Report slots are US Eastern time.** Reports are published every 15 minutes since 2025-12-22 09:00, and hourly before that. `round_to_report_slot()` holds this rule.
+- **Never guess a player ID.** A wrong ID is worse than a blank one; uncertain rows are flagged, not forced.
+- **Java is loaded lazily.** Importing `utils.nba_injuries` does not start Java; only downloading a report does. A test protects this, so the test suite runs without Java.
+
 ---
 
 ## 9. Current Project Status
@@ -313,6 +373,8 @@ The reusable `calculate_fantasy_points()` utility remains available for individu
 - Active player dataset
 - Team game log collection
 - Player game log collection
+- Player registry collection (current-season players and teams)
+- Injury report collection
 
 #### Data Processing
 
@@ -346,19 +408,27 @@ The reusable `calculate_fantasy_points()` utility remains available for individu
 - Last 5-game fantasy averages
 - Last 10-game fantasy averages
 
+#### Injury Data
+
+- Injury report processing (latest report, matched to player IDs and teams)
+
+#### Testing
+
+- Automated, offline test suite (`pytest`)
+
 ---
 
 ## 10. Current Development Focus
 
-The immediate goal is to complete the points-based, per-game fantasy tracking system before expanding into additional fantasy formats.
+The immediate goal is a **first working Streaming Score across the whole league**, even if each part is simple. A rough version of the full pipeline shows which parts most need improving, so depth comes after the pipeline works end to end.
 
-Current/future feature priorities include:
+Priorities, in order:
 
-1. Fantasy Production Score
-2. Minutes Trend Score
-3. Injury Opportunity Score
-4. Streaming Score
-5. Power BI dashboard integration
+1. **Full-league game logs** — turn off `TEST_MODE` in `get_player_game_logs.py` and load players from `player_registry.csv`.
+2. **Team on player production** — add `TEAM_ABBREVIATION` to `player_recent_production.csv` (via the registry), so players can be joined to `schedule_advantage.csv`.
+3. **Streaming Score v1** — combine recent production, minutes trend, and schedule advantage, and exclude players listed as Out in `injury_report_pro.csv`.
+4. **Injury Opportunity v1** — teammates listed as Out, combined with a player's minutes trend. Minutes are not assumed to transfer one-to-one.
+5. **Power BI dashboard integration**
 
 ---
 
@@ -370,6 +440,18 @@ Current/future feature priorities include:
 - Add request throttling.
 - Continue collection after individual player failures.
 - Log failed player IDs.
+- `get_player_game_logs.py` has `TEST_MODE = True`, so game logs cover only 10 players.
+- Retire `active_players.csv` and `analyze_players.py`, then `players.csv` and `get_players.py`, in favour of `player_registry.csv` (one list of current players, with teams). Planned for its own branch.
+
+### Consistency
+
+- `player_recent_production.csv` uses `Player_ID`, while newer code uses `PLAYER_ID`. Standardize on `PLAYER_ID`.
+
+### Injury Data (deferred on purpose; build when a feature needs it)
+
+- Injury history: backfilling past reports and processing more than the latest one.
+- Manual player-ID overrides for rows that can't be matched automatically.
+- SQL storage (for example SQLite or DuckDB) for injury history and Power BI.
 
 ### Testing
 

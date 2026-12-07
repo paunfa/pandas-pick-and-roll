@@ -22,8 +22,31 @@ The long-term goal is to combine these factors into a **Streaming Score** that c
 - **Python** — Data collection, processing, and analytics
 - **pandas** — Data manipulation and feature engineering
 - **nba_api** — NBA data collection
+- **nbainjuries** — Official NBA injury reports (published as PDFs)
+- **Java** — Needed by nbainjuries to read the injury report PDFs
+- **pytest** — Automated tests
 - **Power BI** — Planned visualization and dashboard
 - **Git / GitHub** — Version control and project management
+
+## Getting Started
+
+1. Use **Python 3.12** and create a virtual environment in the project folder.
+2. Install the dependencies:
+
+   ```text
+   pip install -r requirements.txt
+   ```
+
+   To run the tests as well, install `requirements-dev.txt` instead.
+
+3. Install **Java 8 or newer**. It is only needed to download injury reports; everything else, including the tests, runs without it.
+4. Run scripts from the project root with `python -m`, for example:
+
+   ```text
+   python -m scripts.data_processing.process_injury_report
+   ```
+
+The full list of scripts and the order to run them in is in [`DEVELOPMENT.md`](DEVELOPMENT.md).
 
 ## Project Architecture
 
@@ -96,6 +119,14 @@ A positive value indicates that a player's recent average minutes are higher tha
 
 A complete 10-game sample is required for the trend to be considered valid.
 
+### Injury Data Layer
+
+The injury data layer turns the NBA's official injury report into a clean table that can be joined to the rest of the project.
+
+It saves each report exactly as published, then links every listed player to their NBA `PLAYER_ID` and team abbreviation. When a player can't be identified with certainty (for example, after a trade), the row is flagged instead of guessed.
+
+This layer provides the **input** for the planned Injury Opportunity analysis: it answers *who is injured, and on which team*, but does not score opportunity yet.
+
 ## Data Outputs
 
 Key processed datasets currently include:
@@ -104,6 +135,8 @@ Key processed datasets currently include:
 - `weekly_rest_summary.csv`
 - `schedule_advantage.csv`
 - `player_recent_production.csv`
+- `player_registry.csv` — current-season players and their teams
+- `injury_report_pro.csv` — the latest injury report, matched to player IDs (kept locally, not in Git)
 
 These datasets form the foundation for the project's downstream fantasy decision models.
 
@@ -122,17 +155,17 @@ These datasets form the foundation for the project's downstream fantasy decision
 - ✅ Yahoo fantasy scoring
 - ✅ Recent fantasy production
 - ✅ Minutes Trend feature
-
-### In Progress
-
-- 🚧 Streaming Score model
+- ✅ Injury Data Layer (latest injury report, matched to player IDs)
+- ✅ Automated test suite
 
 ### Planned
 
+- ⏳ Full-league player data (game logs currently cover a small test sample)
+- ⏳ Team information on player production, to connect players to schedule advantage
+- ⏳ Streaming Score v1: production, minutes trend, schedule advantage, and injury availability
 - ⏳ Injury Opportunity analysis
 - ⏳ Additional fantasy scoring configurations
 - ⏳ Power BI dashboard
-- ⏳ Integration of schedule, production, minutes, and injury factors into the final Streaming Score
 
 ## Development
 
