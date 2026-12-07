@@ -30,7 +30,7 @@ from utils.name_matching import (
     [
         ("LeBron James", "lebron james"),
         ("  LeBron   James  ", "lebron james"),
-        ("Ernest Udeh, Jr.", "ernest udeh jr."),
+        ("Ernest Udeh, Jr.", "ernest udeh"),
     ],
 )
 def test_normalize_player_name_basics(raw_name, expected):
@@ -55,13 +55,35 @@ def test_normalize_player_name_removes_accents(raw_name, expected):
     [
         ("Shai Gilgeous-Alexander", "shai gilgeous-alexander"),
         ("De'Aaron Fox", "de'aaron fox"),
-        # Documents current behaviour: periods are kept, so "P.J." and
-        # "PJ" do not normalize to the same value.
-        ("P.J. Washington", "p.j. washington"),
     ],
 )
-def test_normalize_player_name_keeps_hyphens_apostrophes_and_periods(raw_name, expected):
+def test_normalize_player_name_keeps_hyphens_and_apostrophes(raw_name, expected):
     assert normalize_player_name(raw_name) == expected
+
+
+def test_normalize_player_name_ignores_periods():
+    # Sources disagree on periods ("Jr." vs "Jr", "P.J." vs "PJ").
+    assert normalize_player_name("P.J. Washington") == "pj washington"
+    assert normalize_player_name("PJ Washington") == "pj washington"
+
+
+@pytest.mark.parametrize(
+    "raw_name, expected",
+    [
+        ("Jimmy Butler III", "jimmy butler"),
+        ("Jaren Jackson Jr.", "jaren jackson"),
+        ("Terrence Shannon Jr", "terrence shannon"),
+        ("Marcus Morris Sr.", "marcus morris"),
+        ("Gary Payton II", "gary payton"),
+    ],
+)
+def test_normalize_player_name_drops_generational_suffix(raw_name, expected):
+    assert normalize_player_name(raw_name) == expected
+
+
+def test_two_word_names_never_lose_a_word():
+    # "J.R." becomes "jr", but a 2-word name is never cut to one word.
+    assert normalize_player_name("J.R. Smith") == "jr smith"
 
 
 @pytest.mark.parametrize("missing_value", [None, float("nan"), pd.NA])
@@ -81,13 +103,14 @@ def test_normalize_player_name_missing_values_return_empty_string(missing_value)
         ("JAMES, LEBRON", "lebron james"),
         ("Dončić, Luka", "luka doncic"),
         # Suffix attached to the last name: "Last Suffix, First"
-        ("Jackson Jr., Jaren", "jaren jackson jr."),
-        ("Smith III, Dennis", "dennis smith iii"),
+        # (the suffix is dropped when normalizing)
+        ("Jackson Jr., Jaren", "jaren jackson"),
+        ("Smith III, Dennis", "dennis smith"),
         # Suffix as its own part: "Last, Suffix, First"
-        ("Udeh, Jr., Ernest", "ernest udeh jr."),
-        ("Porter, Jr., Michael", "michael porter jr."),
+        ("Udeh, Jr., Ernest", "ernest udeh"),
+        ("Porter, Jr., Michael", "michael porter"),
         # Missing space after a comma
-        ("Nance, Jr.,Larry", "larry nance jr."),
+        ("Nance, Jr.,Larry", "larry nance"),
     ],
 )
 def test_normalize_injury_report_name_formats(raw_name, expected):
@@ -120,6 +143,9 @@ def test_normalize_injury_report_name_missing_values_return_empty_string(missing
         ("Jokić, Nikola", "Nikola Jokić"),
         ("Smith III, Dennis", "Dennis Smith III"),
         ("Gilgeous-Alexander, Shai", "Shai Gilgeous-Alexander"),
+        # Real gaps found on real reports: a period, and a missing suffix.
+        ("Shannon Jr., Terrence", "Terrence Shannon Jr"),
+        ("Butler, Jimmy", "Jimmy Butler III"),
     ],
 )
 def test_injury_report_and_registry_names_normalize_identically(
@@ -175,6 +201,8 @@ def test_exact_match():
         ("Udeh, Jr., Ernest", "Ernest Udeh Jr."),
         ("Jokić, Nikola", "Nikola Jokić"),
         ("Smith III, Dennis", "Dennis Smith III"),
+        ("Shannon Jr., Terrence", "Terrence Shannon Jr"),
+        ("Butler, Jimmy", "Jimmy Butler III"),
     ],
 )
 def test_suffix_and_accent_formats_match(injury_name, registry_name):
@@ -221,6 +249,19 @@ def test_traded_player_is_team_mismatch_with_id_kept():
     assert row["MATCH_STATUS"] == TEAM_MISMATCH
     assert row["PLAYER_ID"] == 333
     assert row["PLAYER_NAME"] == "Some Player"
+
+
+def test_names_differing_only_by_suffix_are_ambiguous_not_guessed():
+    # Safety net for ignoring suffixes: if a father and son were both
+    # current players on one team, they would normalize to the same name.
+    registry = make_registry(
+        [(111, "Gary Payton", "BOS"), (222, "Gary Payton II", "BOS")]
+    )
+
+    row = match_one("Payton II, Gary", "BOS", registry)
+
+    assert row["MATCH_STATUS"] == AMBIGUOUS
+    assert pd.isna(row["PLAYER_ID"])
 
 
 def test_same_name_on_same_team_is_ambiguous():

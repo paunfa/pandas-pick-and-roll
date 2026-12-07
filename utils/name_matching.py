@@ -8,12 +8,17 @@ formats into the same normalized form so they can be matched.
 
 Normalization:
     - lowercases (casefold) the name
-    - removes commas
+    - removes commas and periods ("P.J." -> "pj", "Jr." -> "jr")
     - removes accents (for example "Jokić" -> "jokic")
     - collapses repeated whitespace
+    - drops a generational suffix (Jr, Sr, II, III, IV) at the end of
+      names with three or more words ("Jimmy Butler III" -> "jimmy butler")
 
-Periods, hyphens, and apostrophes are kept, so "P.J." and "PJ" do not
-currently normalize to the same value.
+Periods and suffixes are ignored because sources disagree on them: the
+injury report has printed "Butler, Jimmy" for "Jimmy Butler III", and
+"Shannon Jr., Terrence" for "Terrence Shannon Jr". If two current players
+end up with the same name this way, matching marks them "ambiguous"
+instead of guessing. Hyphens and apostrophes are kept.
 
 match_injuries_to_players() uses these functions to link injury report rows
 to NBA player IDs, matching on name and team and flagging anything it
@@ -37,6 +42,10 @@ INJURY_NAME_COLUMN = "Player Name"
 TEAM_COLUMN = "TEAM_ABBREVIATION"
 REGISTRY_ID_COLUMN = "PERSON_ID"
 REGISTRY_NAME_COLUMN = "DISPLAY_FIRST_LAST"
+
+# Generational suffixes, ignored when comparing names (after periods are
+# removed, so "Jr." is already "jr").
+GENERATIONAL_SUFFIXES = {"jr", "sr", "ii", "iii", "iv"}
 
 
 def _remove_accents(text: str) -> str:
@@ -62,8 +71,10 @@ def normalize_player_name(name: str | None) -> str:
     Standardize a player name so the same player's name from different
     sources compares as equal.
 
-    Example:
+    Examples:
         "  Nikola   Jokić " -> "nikola jokic"
+        "Jimmy Butler III"  -> "jimmy butler"
+        "P.J. Washington"   -> "pj washington"
 
     Args:
         name: Player name in any format. Missing values (None or NaN)
@@ -77,11 +88,19 @@ def normalize_player_name(name: str | None) -> str:
         return ""
 
     name = str(name).strip().casefold()
-    name = name.replace(",", "")
+    name = name.replace(",", "").replace(".", "")
     name = _remove_accents(name)
 
-    # Collapse repeated spaces into one: "Nikola   Jokic" -> "Nikola Jokic".
-    return " ".join(name.split())
+    # Splitting on whitespace also collapses repeated spaces:
+    # "nikola   jokic" -> ["nikola", "jokic"].
+    words = name.split()
+
+    # Only names of 3+ words lose a suffix, so a 2-word name such as
+    # "J.R. Smith" ("jr smith") is never cut down to one word.
+    if len(words) > 2 and words[-1] in GENERATIONAL_SUFFIXES:
+        words = words[:-1]
+
+    return " ".join(words)
 
 
 def normalize_injury_report_name(name: str | None) -> str:
@@ -91,7 +110,7 @@ def normalize_injury_report_name(name: str | None) -> str:
 
     Supported formats:
         "Tatum, Jayson"     -> "jayson tatum"
-        "Udeh, Jr., Ernest" -> "ernest udeh jr."
+        "Udeh, Jr., Ernest" -> "ernest udeh"  (suffix dropped when normalizing)
 
     Names with no comma, or with more than two commas, are normalized
     without reordering.
